@@ -1,8 +1,12 @@
 package com.skillforge.authservice.dto;
 
-public record TokenResponse(
+public record AuthResponse(
+
         String accessToken,
+
         String tokenType,
+
         long expiresIn
+
 ) {
 }

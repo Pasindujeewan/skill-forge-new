@@ -75,13 +75,27 @@ SkillForge follows a microservices architecture where each service is responsibl
 ### Auth API
 
 The auth service provides `POST /api/auth/register` and `POST /api/auth/login`.
-Both return an access token; pass it to protected endpoints as
-`Authorization: Bearer <accessToken>`. Registration accepts `email`, `password`,
-`firstName`, and `lastName`, stores the BCrypt password hash, and creates the
-matching profile by posting `authAccountId`, `email`, `firstName`, and `lastName`
-to `POST /api/users` on User Service. User Service can be configured with
-`USER_SERVICE_URL` (defaults to `http://user-service`). Set `JWT_SECRET` to a
-Base64-encoded secret containing at least 32 bytes.
+Both return an access token; send it to protected endpoints in the
+`Authorization` header using the Bearer scheme. Registration accepts `email`
+and `password`, stores the password as a BCrypt hash, and returns an access
+token. Set `JWT_SECRET` to a
+Base64-encoded secret containing at least 32 bytes, and optionally set
+`JWT_EXPIRATION_MS` (defaults to 900000 milliseconds). Access tokens use HS256
+and include an issuer, account UUID subject, audience, issued/expiry times, a
+unique token ID, and an access-token type claim. Services that consume these
+tokens must use the same signing secret and validate the expected issuer,
+audience, expiry, token type, and subject.
+
+The User Service provides `POST /api/users` to create a profile and
+`GET /api/users/me` to retrieve the authenticated user's profile. Profile
+creation accepts `authAccountId`, `email`, `firstName`, and `lastName`; the
+account ID is the same UUID issued by Auth Service. User Service uses
+`USER_DB_URL`, `USER_DB_USERNAME`, and `USER_DB_PASSWORD` (defaults to the local
+`skillforge_user` PostgreSQL database). Profile reads require the
+account's access JWT issued by Auth Service; the account ID is taken from the
+validated token rather than the request path. Profile creation requires a
+short-lived internal JWT with the `profile:create` scope. Profile provisioning
+is not currently part of Auth Service registration.
 
 ## Project Structure
 

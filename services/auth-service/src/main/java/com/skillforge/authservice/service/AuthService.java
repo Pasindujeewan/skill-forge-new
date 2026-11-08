@@ -1,17 +1,24 @@
 package com.skillforge.authservice.service;
 
-import com.skillforge.authservice.client.UserServiceClient;
+import com.skillforge.authservice.dto.AuthResponse;
 import com.skillforge.authservice.dto.LoginRequest;
 import com.skillforge.authservice.dto.RegisterRequest;
-import com.skillforge.authservice.dto.TokenResponse;
+import com.skillforge.authservice.dto.TokenValidationRequest;
+import com.skillforge.authservice.dto.TokenValidationResponse;
+
 import com.skillforge.authservice.entity.AuthAccount;
-import com.skillforge.authservice.enums.AccountStatus;
+
 import com.skillforge.authservice.repository.AuthAccountRepository;
+
+import com.skillforge.authservice.security.JwtService;
+
 import org.springframework.http.HttpStatus;
-import org.springframework.security.authentication.BadCredentialsException;
+
 import org.springframework.security.crypto.password.PasswordEncoder;
+
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+
 import org.springframework.web.server.ResponseStatusException;
 
 import java.util.Locale;
@@ -22,62 +29,122 @@ public class AuthService {
     private final AuthAccountRepository accountRepository;
     private final PasswordEncoder passwordEncoder;
     private final JwtService jwtService;
-    private final UserServiceClient userServiceClient;
 
     public AuthService(
             AuthAccountRepository accountRepository,
             PasswordEncoder passwordEncoder,
-            JwtService jwtService,
-            UserServiceClient userServiceClient
+            JwtService jwtService
     ) {
         this.accountRepository = accountRepository;
         this.passwordEncoder = passwordEncoder;
         this.jwtService = jwtService;
-        this.userServiceClient = userServiceClient;
     }
 
     @Transactional
-    public TokenResponse register(RegisterRequest request) {
-        String email = normalizeEmail(request.email());
+    public AuthResponse register(
+            RegisterRequest request
+    ) {
+
+        String email = request.email()
+                .trim()
+                .toLowerCase(Locale.ROOT);
+
+        String username = request.username()
+                .trim();
+
         if (accountRepository.existsByEmail(email)) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "Email is already registered");
+
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Email already registered"
+            );
         }
 
-        AuthAccount account = accountRepository.saveAndFlush(
-                new AuthAccount(email, passwordEncoder.encode(request.password()))
-        );
-        userServiceClient.createProfile(
-                account.getId(),
+        if (accountRepository.existsByUsername(username)) {
+
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Username already exists"
+            );
+        }
+
+        String passwordHash =
+                passwordEncoder.encode(
+                        request.password()
+                );
+
+        AuthAccount account = new AuthAccount(
                 email,
-                request.firstName().trim(),
-                request.lastName().trim()
+                username,
+                passwordHash
         );
-        return tokenResponse(account);
+
+        AuthAccount savedAccount =
+                accountRepository.save(account);
+
+        String accessToken =
+                jwtService.generateAccessToken(
+                        savedAccount
+                );
+
+        return new AuthResponse(
+                accessToken,
+                "Bearer",
+                jwtService.getExpiration()
+        );
     }
 
     @Transactional(readOnly = true)
-    public TokenResponse login(LoginRequest request) {
-        AuthAccount account = accountRepository.findByEmail(normalizeEmail(request.email()))
-                .orElseThrow(() -> new BadCredentialsException("Invalid email or password"));
+    public AuthResponse login(
+            LoginRequest request
+    ) {
 
-        if (!passwordEncoder.matches(request.password(), account.getPasswordHash())) {
-            throw new BadCredentialsException("Invalid email or password");
-        }
-        if (account.getAccountStatus() != AccountStatus.ACTIVE) {
-            throw new BadCredentialsException("Account is not active");
-        }
-        return tokenResponse(account);
-    }
+        String email = request.email()
+                .trim()
+                .toLowerCase(Locale.ROOT);
 
-    private TokenResponse tokenResponse(AuthAccount account) {
-        return new TokenResponse(
-                jwtService.generateAccessToken(account.getId()),
+        AuthAccount account = accountRepository
+                .findByEmail(email)
+
+                .orElseThrow(() ->
+                        new ResponseStatusException(
+                                HttpStatus.UNAUTHORIZED,
+                                "Invalid email or password"
+                        )
+                );
+
+        boolean passwordMatches =
+                passwordEncoder.matches(
+                        request.password(),
+                        account.getPasswordHash()
+                );
+
+        if (!passwordMatches) {
+
+            throw new ResponseStatusException(
+                    HttpStatus.UNAUTHORIZED,
+                    "Invalid email or password"
+            );
+        }
+
+        String accessToken =
+                jwtService.generateAccessToken(
+                        account
+                );
+
+        return new AuthResponse(
+                accessToken,
                 "Bearer",
-                jwtService.getExpirationSeconds()
+                jwtService.getExpiration()
         );
     }
 
-    private String normalizeEmail(String email) {
-        return email.trim().toLowerCase(Locale.ROOT);
+    public TokenValidationResponse validateToken(
+            TokenValidationRequest request
+    ) {
+
+        return jwtService.validateToken(
+                request.token()
+        );
     }
 }
